@@ -88,7 +88,8 @@ def read_sql(sql, server='analytics', parse_dates=None,
     cache : str, optional
         Path to a cache file ending in `.csv`, `.pkl` or `.pickle`. When given,
         the query is executed once and the result written to this path;
-        subsequent calls load the file directly, bypassing the database. Delete
+        subsequent calls load the file directly, bypassing the database. A
+        missing parent directory is created before the query runs. Delete
         the file to force a refresh. The query text is saved next to it as
         `<cache>.sql`; when it differs from `sql`, the query is re-run and
         the cache overwritten.
@@ -103,6 +104,8 @@ def read_sql(sql, server='analytics', parse_dates=None,
         ext = os.path.splitext(cache)[1].lower()
         if ext not in ('.csv', '.pkl', '.pickle'):
             raise ValueError(f"cache must end in .csv, .pkl or .pickle, got {cache!r}")
+        if os.path.dirname(cache):
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
         stale = False
         if os.path.exists(cache + '.sql'):
             with open(cache + '.sql') as f:
