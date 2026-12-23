@@ -1,10 +1,9 @@
 import glob
 import os
-import re
 import warnings
 import zipfile
 from getpass import getpass
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import version
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -12,21 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 _credentials = {}
 _JAR_DIR = os.path.join(os.path.dirname(__file__), 'jars')
-
-
-def _native_available():
-    """True if intersystems-irispython >= 5.4.2 is installed (older versions fall back to JDBC)."""
-    try:
-        return tuple(int(x) for x in re.findall(r'\d+', version('intersystems-irispython'))[:3]) >= (5, 4, 2)
-    except PackageNotFoundError:
-        return False
-
-
-NATIVE = _native_available()
-if NATIVE:
-    import iris.dbapi
-else:
-    import jaydebeapi
+_NATIVE_MIN = (5, 4, 3)
 
 
 def _jar_and_driver():
@@ -41,7 +26,7 @@ def _jar_and_driver():
     return jar, driver
 
 
-def _connect(server, url, user, password):
+def _connect(server, url, user, password, driver='native'):
     cached = _credentials.get(server, (None, None, None))
     env = os.getenv(f"ZLATOKOP_{server.upper()}", "").split() if server else []
     env += [None] * (3 - len(env))
@@ -50,21 +35,29 @@ def _connect(server, url, user, password):
         user     or cached[1] or env[1] or input('username: '),
         password or cached[2] or env[2] or getpass('password: '),
     )
-    if NATIVE:
+    if driver == 'native':
+        installed = version('intersystems-irispython')
+        if tuple(int(x) for x in installed.split('.')[:3]) < _NATIVE_MIN:
+            raise ImportError(f"intersystems-irispython {installed} returns raw $H dates; "
+                              f"install >= {'.'.join(map(str, _NATIVE_MIN))} or use driver='jdbc'")
+        import iris.dbapi
         conn = iris.dbapi.connect(connectionstr=creds[0], username=creds[1], password=creds[2])
+    elif driver == 'jdbc':
+        import jaydebeapi
+        jar, jdbc_class = _jar_and_driver()
+        conn = jaydebeapi.connect(jdbc_class, f'jdbc:IRIS://{creds[0]}', [creds[1], creds[2]], jar)
     else:
-        jar, driver = _jar_and_driver()
-        conn = jaydebeapi.connect(driver, f'jdbc:IRIS://{creds[0]}', [creds[1], creds[2]], jar)
+        raise ValueError(f"driver must be 'jdbc' or 'native', got {driver!r}")
     _credentials[server] = creds
     return conn
 
 
 def read_sql(sql, server='analytics', parse_dates=None,
-             url=None, user=None, password=None, cache=None, **kwargs):
+             url=None, user=None, password=None, cache=None, driver='native', **kwargs):
     """Run a SQL query against a Zlatokop IRIS instance and return a DataFrame.
 
-    Connects with the native driver if intersystems-irispython >= 5.4.2 is
-    installed, otherwise through JDBC (jaydebeapi and the vendored jar).
+    Connects through the native IRIS DB-API driver or, with
+    `driver='jdbc'`, through JDBC (jaydebeapi and the vendored jar).
 
     Credentials are resolved in this order: explicit arguments, credentials
     cached earlier in this session, the ZLATOKOP_<SERVER> environment variable
@@ -93,6 +86,9 @@ def read_sql(sql, server='analytics', parse_dates=None,
         the file to force a refresh. The query text is saved next to it as
         `<cache>.sql`; when it differs from `sql`, the query is re-run and
         the cache overwritten.
+    driver : {'native', 'jdbc'}, default 'native'
+        'native' uses iris.dbapi and needs intersystems-irispython >= 5.4.3
+        (5.4.2 returns DATE values read from an index as raw $H strings).
     **kwargs
         Passed to pandas.read_sql_query (on a cache miss only).
 
@@ -112,7 +108,7 @@ def read_sql(sql, server='analytics', parse_dates=None,
                 stale = f.read() != sql
         if os.path.exists(cache) and not stale:
             return pd.read_csv(cache, parse_dates=parse_dates) if ext == '.csv' else pd.read_pickle(cache)
-    with _connect(server, url, user, password) as conn, warnings.catch_warnings():
+    with _connect(server, url, user, password, driver) as conn, warnings.catch_warnings():
         warnings.simplefilter('ignore')
         df = pd.read_sql_query(sql, conn, parse_dates=parse_dates, **kwargs)
     if cache is not None:
@@ -122,14 +118,14 @@ def read_sql(sql, server='analytics', parse_dates=None,
     return df
 
 
-def execute_sql(sql, server, url=None, user=None, password=None):
+def execute_sql(sql, server, url=None, user=None, password=None, driver='native'):
     """Execute a modifying SQL statement (INSERT, UPDATE, CREATE, ...) and commit.
 
     `server` is required so a modifying statement never goes to a default
-    database by accident. Credentials are resolved as in `read_sql`. Returns the number of rows
+    database by accident. Credentials and `driver` as in `read_sql`. Returns the number of rows
     affected, or 0 if the driver does not report it.
     """
-    with _connect(server, url, user, password) as conn:
+    with _connect(server, url, user, password, driver) as conn:
         cursor = conn.cursor()
         cursor.execute(sql)
         conn.commit()

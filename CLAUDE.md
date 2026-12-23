@@ -39,7 +39,7 @@ The package lives entirely in `statistikem/`. Each module is independently impor
 | `correlations.py` | `correlate()`, `plot_correlation()` | Correlation matrices and scatter plots |
 | `survival.py` | `survplot()`, `survplots()`, `cox()`, `univariate_cox()` | Kaplan-Meier, Aalen-Johansen, Cox regression |
 | `helpers.py` | `guess_scale()`, `format_p()`, `stars()`, etc. | Shared utilities used by all other modules |
-| `sql.py` | `read_sql()`, `execute_sql()` | IRIS DB-API database access |
+| `sql.py` | `read_sql()`, `execute_sql()` | IRIS database access (JDBC or native) |
 
 ### Central design pattern: automatic scale detection
 
@@ -62,9 +62,10 @@ The package lives entirely in `statistikem/`. Each module is independently impor
 
 ### Database access
 
-`sql.read_sql()` and `sql.execute_sql()` use the native IRIS DB-API driver (`iris.dbapi`)
-when `intersystems-irispython>=5.4.2` is installed, otherwise JDBC via `jaydebeapi` and the
-vendored jar in `statistikem/jars/` (`sql.NATIVE` shows which). Credentials resolve in order:
+`sql.read_sql()` and `sql.execute_sql()` connect via the native driver `iris.dbapi` by default
+(`intersystems-irispython>=5.4.3`; 5.4.2 returned DATE values read from an index as raw `$H`
+strings and is refused); `driver='jdbc'` uses `jaydebeapi` and the vendored jar in
+`statistikem/jars/`. Credentials resolve in order:
 explicit `url`/`user`/`password` arguments, the per-server in-memory cache (`_credentials`),
 the `ZLATOKOP_<SERVER>` environment variable (whitespace-separated `url user password`,
 `.env` loaded at import), then an interactive prompt. `url` is `host:1972/NAMESPACE` (a
