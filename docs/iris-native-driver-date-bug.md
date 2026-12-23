@@ -26,8 +26,9 @@ real patient IDs, so do not attach that notebook to the report.
 
 A `%Date` column (`EntryDate` in `Zlatokop_Docs.DataHAMS`) is reported in
 `cursor.description` with type code **1091** in every query, but its value arrives either
-as `datetime.date(2000, 3, 14)` or as the **string** `'58142'`, the logical `$H` value
-(days since 1840-12-31) of the same date. Which one depends on the query plan, not on the
+as `datetime.date` or as a **string** such as `'58142'`, the logical `$H` value
+(days since 1840-12-31; 58142 = 2000-03-09). With 5.4.3 the same queries return
+`datetime.date` values identical to the converted raw values. Which one depends on the query plan, not on the
 SQL text or the column.
 
 ## Results
